@@ -36,6 +36,7 @@ an administrator before running the download command.
 - Some tools configured in `config/tools.toml`.
 - GitHub CLI and YAML tooling through mise; optional workspace identities, SSH access,
   and signed commits.
+- kubectl and K9s through mise for Kubernetes cluster access.
 
 The checkout lives in `~/.local/share/machine-setup`. Rerun the install command to
 update and reapply setup; existing checkout changes must be committed or stashed.
@@ -46,6 +47,11 @@ any system/Homebrew mise untouched. Mise uses native `self-update`, `install`, a
 Node `26` track 26.x; exact pins stay pinned. Mise decides which runtime is active
 and how old versions are pruned; there is no custom mise version override.
 Existing shell settings are preserved, and conflicting mise configuration is not overwritten.
+
+The configured kubectl minor version should stay within one minor version of your
+cluster's Kubernetes API server; adjust it in `config/tools.toml` as needed. kubectl
+and K9s require cluster access and a kubeconfig; some clusters also require a
+separately installed authentication plugin.
 
 Oh My Zsh is cloned into `~/.oh-my-zsh` and updated on reruns using fast-forward
 Git updates. Setup also installs zsh-autosuggestions into

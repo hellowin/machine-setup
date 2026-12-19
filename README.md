@@ -27,6 +27,35 @@ Homebrew formula updates run as your normal user. Setup never runs the Homebrew
 or Command Line Tools installers. If curl is missing, install it manually or ask
 an administrator before running the download command.
 
+## Clean setup on an existing machine
+
+Run this as your normal user to get a fresh checkout and restore setup-managed defaults:
+
+```bash
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/hellowin/machine-setup/main/bootstrap.sh)" -- --clean
+```
+
+Add `--dry-run` after `--clean` to preview the operation. Use the regular install
+command for routine updates.
+
+- Setup clones a fresh copy into the same location and moves the previous
+  checkout to `~/.local/share/machine-setup.bak`, including local edits, untracked
+  files, commits, and stashes. It honors `MACHINE_SETUP_DIR`, `--repo`, and `--ref`.
+- It restores `~/.machine-setup.yml` from the default template and retains your
+  saved sudo choice. A changed YAML file, generated workspace Git settings,
+  and conflicting `mise/conf.d/machine-setup.toml` are moved aside.
+- It refreshes the setup-managed Bash and Zsh startup blocks and carries over
+  other shell settings. It backs up the original startup files before editing
+  them and moves the setup-managed Oh My Zsh installation aside. It reuses
+  independently configured Oh My Zsh installations.
+
+Backups sit beside the original files and directories. If `.bak` already
+exists, setup uses `.1.bak`, `.2.bak`, and so on. Copy any customization you
+want to recover from its backup. To re-enable Git workspace identities, copy the
+`workspaces` section from the YAML backup into the new YAML and rerun setup.
+Existing SSH keys, GitHub logins, workspace repositories, and installed tools
+remain available. Packages and tools follow the regular update behavior.
+
 ## What's included
 
 - Git, curl, and Ubuntu build prerequisites.

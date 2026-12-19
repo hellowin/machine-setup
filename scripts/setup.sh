@@ -22,15 +22,16 @@ setup_main() {
   # Preflight managed configuration before installing packages.
   config_dir=${XDG_CONFIG_HOME:-"$HOME/.config"}/mise/conf.d
   config_target=$config_dir/machine-setup.toml
-  if [ -e "$config_target" ] || [ -L "$config_target" ]; then
-    if [ ! -L "$config_target" ] || [ "$(readlink "$config_target")" != "$setup_dir/config/tools.toml" ]; then
-      printf 'Move existing %s aside before setup; it will not be overwritten.\n' "$config_target" >&2
-      exit 1
-    fi
-  fi
-
   . "$setup_dir/scripts/oh-my-zsh.sh"
-  preflight_oh_my_zsh
+  if ! "${clean_setup:-false}"; then
+    if [ -e "$config_target" ] || [ -L "$config_target" ]; then
+      if [ ! -L "$config_target" ] || [ "$(readlink "$config_target")" != "$setup_dir/config/tools.toml" ]; then
+        printf 'Move existing %s aside before setup; it will not be overwritten.\n' "$config_target" >&2
+        exit 1
+      fi
+    fi
+    preflight_oh_my_zsh
+  fi
 
   . "$setup_dir/scripts/packages.sh"
 
@@ -86,6 +87,11 @@ setup_main() {
     fi
   fi
 
+  if "${clean_setup:-false}"; then
+    . "$setup_dir/scripts/clean.sh"
+    reset_setup_config
+    preflight_oh_my_zsh
+  fi
   save_setup_config
 
   if [ -x "$HOME/.local/bin/mise" ]; then
@@ -151,6 +157,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   setup_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
   platform=${1:?Expected ubuntu or macos}
   dry_run=false
+  clean_setup=false
   shift
   while [ "$#" -gt 0 ]; do
     case "$1" in

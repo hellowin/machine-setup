@@ -60,7 +60,7 @@ choose_setup_sudo() {
 
 save_setup_config() {
   local source_config temporary
-  [ ! -f "$setup_config" ] || return 0
+  if [ -f "$setup_config" ] && ! "${clean_setup:-false}"; then return 0; fi
   source_config=$setup_dir/.machine-setup.yml
   temporary=$(mktemp "$HOME/.machine-setup.yml.XXXXXX")
   if ! awk -v enabled="$sudo_enabled" '
@@ -74,17 +74,56 @@ save_setup_config() {
     rm -f "$temporary"
     return 1
   fi
+  if [ -f "$setup_config" ]; then
+    if cmp -s "$temporary" "$setup_config"; then
+      rm -f "$temporary"
+      return
+    fi
+    backup_setup_path "$setup_config"
+  fi
   mv "$temporary" "$setup_config"
 }
 
 usage() {
   cat <<'HELP'
-Usage: bash bootstrap.sh [--dry-run] [--repo HTTPS_URL] [--ref REF]
+Usage: bash bootstrap.sh [--clean] [--dry-run] [--repo HTTPS_URL] [--ref REF]
 Local:  bash bootstrap.sh --dry-run
 Remote: bash -c "$(curl -fsSL https://raw.githubusercontent.com/hellowin/machine-setup/main/bootstrap.sh)"
+--clean replaces the managed checkout and resets setup configuration with .bak backups.
 Environment: MACHINE_SETUP_DIR overrides the remote checkout destination.
 HELP
 }
+
+backup_setup_path() {
+  local path=$1 backup=$1.bak number=1
+  while [ -e "$backup" ] || [ -L "$backup" ]; do
+    backup=$path.$number.bak
+    number=$((number + 1))
+  done
+  mv -- "$path" "$backup"
+  backup_destination=$backup
+  printf 'Backed up %s to %s\n' "$path" "$backup"
+}
+
+clone_clean_checkout() (
+  stage=$(mktemp -d "$setup_dir.clean.XXXXXX")
+  trap 'rm -rf -- "$stage"' EXIT
+  git clone --branch "$ref" --single-branch "$repo" "$stage/checkout"
+  [ -f "$stage/checkout/scripts/setup.sh" ] || {
+    echo 'Missing scripts/setup.sh in replacement checkout.' >&2
+    exit 1
+  }
+  backup_destination=''
+  if [ -d "$setup_dir" ]; then backup_setup_path "$setup_dir"; fi
+  if [ ! -e "$setup_dir" ] && [ ! -L "$setup_dir" ] && mv -- "$stage/checkout" "$setup_dir"; then
+    exit 0
+  fi
+  if [ -n "$backup_destination" ] && [ ! -e "$setup_dir" ] && [ ! -L "$setup_dir" ]; then
+    mv -- "$backup_destination" "$setup_dir"
+  fi
+  printf 'Could not install replacement checkout at %s\n' "$setup_dir" >&2
+  exit 1
+)
 
 # Compare stored repository identities, without applying Git insteadOf rewrites.
 repository_identity() {
@@ -104,9 +143,11 @@ bootstrap_main() {
   repo=''
   ref=main
   dry_run=false
+  clean_setup=false
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --dry-run) dry_run=true; shift ;;
+      --clean) clean_setup=true; shift ;;
       --repo|--ref)
         [ "$#" -ge 2 ] || { usage >&2; exit 2; }
         if [ "$1" = --repo ]; then repo=$2; else ref=$2; fi
@@ -116,12 +157,12 @@ bootstrap_main() {
     esac
   done
 
-  # A downloaded or piped entrypoint uses the public repository automatically.
-  # A script inside a checkout applies that checkout's current files.
+  # Clean setup always starts from a remote ref. A regular local run applies
+  # the checkout's current files.
   source_file=${BASH_SOURCE[0]:-}
   local_dir=''
   if [ -z "$repo" ]; then
-    if [ -n "$source_file" ] && [ -f "$source_file" ]; then
+    if ! "$clean_setup" && [ -n "$source_file" ] && [ -f "$source_file" ]; then
       candidate_dir=$(cd "$(dirname "$source_file")" && pwd)
       if [ -f "$candidate_dir/scripts/setup.sh" ]; then
         local_dir=$candidate_dir
@@ -148,7 +189,12 @@ bootstrap_main() {
     case "$repo" in https://*) ;; *) echo '--repo must be an HTTPS Git URL.' >&2; exit 2 ;; esac
     setup_dir=${MACHINE_SETUP_DIR:-"$HOME/.local/share/machine-setup"}
     if "$dry_run"; then
-      printf 'Would check %s prerequisites, clone/update %s at %s into %s, then apply setup.\n' "$platform" "$repo" "$ref" "$setup_dir"
+      if "$clean_setup"; then
+        printf 'Would clone %s at %s into %s and back up any previous managed checkout.\n' "$repo" "$ref" "$setup_dir"
+        printf 'Would check %s prerequisites, reset setup configuration with .bak backups, and apply setup.\n' "$platform"
+      else
+        printf 'Would check %s prerequisites, clone/update %s at %s into %s, then apply setup.\n' "$platform" "$repo" "$ref" "$setup_dir"
+      fi
       exit 0
     fi
     # The remote entrypoint has no other repository files available yet.
@@ -169,6 +215,26 @@ bootstrap_main() {
         exit 1
       fi
     fi
+    if "$clean_setup"; then
+      while [ "$setup_dir" != / ] && [ "${setup_dir%/}" != "$setup_dir" ]; do
+        setup_dir=${setup_dir%/}
+      done
+      case "$setup_dir" in /*) ;; *) setup_dir=$PWD/$setup_dir ;; esac
+      case "$setup_dir" in
+        /|*/.|*/..) printf 'Expected a named checkout directory: %s\n' "$setup_dir" >&2; exit 1 ;;
+      esac
+      if [ -L "$setup_dir" ]; then
+        printf 'Clean setup requires a non-symlink checkout destination: %s\n' "$setup_dir" >&2
+        exit 1
+      fi
+      mkdir -p "$(dirname "$setup_dir")"
+      clean_lock=$setup_dir.clean.lock
+      if ! mkdir "$clean_lock"; then
+        printf 'Could not acquire clean setup lock at %s\n' "$clean_lock" >&2
+        exit 1
+      fi
+      trap 'rmdir "$clean_lock"' EXIT
+    fi
     if [ -e "$setup_dir" ]; then
       [ -d "$setup_dir/.git" ] || { echo 'Checkout destination exists and is not a Git repository.' >&2; exit 1; }
       stored_origin=$(git -C "$setup_dir" config --get remote.origin.url) || {
@@ -178,7 +244,12 @@ bootstrap_main() {
         printf 'Existing checkout has a different origin. Inspect: git -C %q config --get remote.origin.url\n' "$setup_dir" >&2
         exit 1
       }
-      [ -z "$(git -C "$setup_dir" status --porcelain)" ] || { echo 'Commit or stash checkout changes before updating.' >&2; exit 1; }
+    fi
+    if "$clean_setup"; then
+      clone_clean_checkout
+    elif [ -e "$setup_dir" ]; then
+      status=$(git -C "$setup_dir" status --porcelain)
+      [ -z "$status" ] || { echo 'Commit or stash checkout changes before updating.' >&2; exit 1; }
       git -C "$setup_dir" fetch origin "$ref"
       # Fast-forward only; never discard local commits or switch branches silently.
       git -C "$setup_dir" merge --ff-only FETCH_HEAD

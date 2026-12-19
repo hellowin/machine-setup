@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # Never evaluate the user's shell configuration during setup.
-preflight_oh_my_zsh() {
+read_oh_my_zsh_config() {
   omz_dir=$HOME/.oh-my-zsh
   zsh_rc=${ZDOTDIR:-$HOME}/.zshrc
   printf -v omz_source 'source %q' "$setup_dir/config/oh-my-zsh.zsh"
@@ -24,6 +24,11 @@ preflight_oh_my_zsh() {
       return 0
     fi
   fi
+}
+
+preflight_oh_my_zsh() {
+  read_oh_my_zsh_config || return 1
+  if [ "$omz_mode" = existing ]; then return 0; fi
   autosuggestions_dir=$omz_dir/custom/plugins/zsh-autosuggestions
   preflight_zsh_checkout "$omz_dir" ohmyzsh/ohmyzsh || return 1
   preflight_zsh_checkout "$autosuggestions_dir" zsh-users/zsh-autosuggestions
